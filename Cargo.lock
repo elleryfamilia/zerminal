@@ -17253,6 +17253,7 @@ dependencies = [
  "strum 0.27.2",
  "theme",
  "ui_macros",
+ "web-time",
  "windows 0.61.3",
 ]
 
