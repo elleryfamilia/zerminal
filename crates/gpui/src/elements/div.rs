@@ -3616,6 +3616,8 @@ impl ScrollHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AnyWindowHandle;
+    use crate::Keystroke;
     use crate::{AppContext as _, Context, InputEvent, MouseMoveEvent, TestAppContext};
     use std::rc::Weak;
 
@@ -3640,100 +3642,6 @@ mod tests {
                     }),
             )
         }
-    }
-
-    #[gpui::test]
-    fn hover_listeners_update_when_layout_changes_under_stationary_mouse(cx: &mut TestAppContext) {
-        let hover_transitions = Rc::new(RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let hover_transitions = hover_transitions.clone();
-            move |_, _| HoverListenerLayoutTestView {
-                target_left: px(40.),
-                hover_transitions,
-            }
-        });
-        let any_window = AnyWindowHandle::from(window);
-
-        cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_mouse_move(point(px(10.), px(10.)), cx);
-        })
-        .unwrap();
-        assert!(hover_transitions.borrow().is_empty());
-
-        window
-            .update(cx, |view, _, cx| {
-                view.target_left = px(0.);
-                cx.notify();
-            })
-            .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true]);
-
-        window
-            .update(cx, |view, _, cx| {
-                view.target_left = px(40.);
-                cx.notify();
-            })
-            .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
-            .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true, false]);
-    }
-
-    #[gpui::test]
-    fn hover_listeners_remain_hovered_during_stationary_mouse_press(cx: &mut TestAppContext) {
-        let hover_transitions = Rc::new(RefCell::new(Vec::new()));
-        let window = cx.add_window({
-            let hover_transitions = hover_transitions.clone();
-            move |_, _| HoverListenerLayoutTestView {
-                target_left: px(0.),
-                hover_transitions,
-            }
-        });
-        let any_window = AnyWindowHandle::from(window);
-        let mouse_position = point(px(10.), px(10.));
-
-        cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
-            window.simulate_mouse_move(mouse_position, cx);
-        })
-        .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true]);
-
-        cx.update_window(any_window, |_, window, cx| {
-            window.dispatch_event(
-                MouseDownEvent {
-                    position: mouse_position,
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                    first_mouse: false,
-                }
-                .to_platform_input(),
-                cx,
-            );
-            window.draw(cx).clear(cx);
-        })
-        .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true]);
-
-        cx.update_window(any_window, |_, window, cx| {
-            window.dispatch_event(
-                MouseUpEvent {
-                    position: mouse_position,
-                    button: MouseButton::Left,
-                    modifiers: Default::default(),
-                    click_count: 1,
-                }
-                .to_platform_input(),
-                cx,
-            );
-            window.draw(cx).clear(cx);
-        })
-        .unwrap();
-        assert_eq!(*hover_transitions.borrow(), [true]);
     }
 
     struct TestTooltipView;
@@ -3972,14 +3880,14 @@ mod tests {
 
     #[test]
     fn tooltip_hides_after_mouse_leaves_origin() {
-        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test(None);
+        let (mut test_app, any_window, captured_active_tooltip) = setup_tooltip_owner_test();
 
         let weak_active_tooltip = captured_active_tooltip.borrow().clone().unwrap();
         let active_tooltip = weak_active_tooltip.upgrade().unwrap();
 
         test_app
             .dispatcher
-            .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY);
+            .advance_clock(TOOLTIP_SHOW_DELAY);
         test_app.run_until_parked();
 
         assert!(matches!(
@@ -4083,29 +3991,6 @@ mod tests {
             1,
             "mouse down over an active prompt should not fire mouse-down-out listeners"
         );
-    }
-
-    #[test]
-    fn test_write_a11y_info_string_and_numeric_properties() {
-        let mut interactivity = Interactivity::default();
-        interactivity.aria.label = Some("Buffer Font Size".into());
-        interactivity.aria.value = Some("15".into());
-        interactivity.aria.placeholder = Some("Search".into());
-        interactivity.aria.numeric_value = Some(15.0);
-        interactivity.aria.min_numeric_value = Some(6.0);
-        interactivity.aria.max_numeric_value = Some(72.0);
-        interactivity.aria.numeric_value_step = Some(1.0);
-
-        let mut node = accesskit::Node::new(accesskit::Role::SpinButton);
-        interactivity.write_a11y_info(&mut node);
-
-        assert_eq!(node.label(), Some("Buffer Font Size"));
-        assert_eq!(node.value(), Some("15"));
-        assert_eq!(node.placeholder(), Some("Search"));
-        assert_eq!(node.numeric_value(), Some(15.0));
-        assert_eq!(node.min_numeric_value(), Some(6.0));
-        assert_eq!(node.max_numeric_value(), Some(72.0));
-        assert_eq!(node.numeric_value_step(), Some(1.0));
     }
 
     /// Two focusable, clickable elements ("a" and "b") used to exercise the

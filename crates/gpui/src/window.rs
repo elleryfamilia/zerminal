@@ -6057,7 +6057,7 @@ mod tests {
 
         // The deferred clear must actually run once the outer draw unwinds:
         // subsequent draws of both windows work against a fresh arena.
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear())
             .unwrap();
     }
 
@@ -6142,7 +6142,7 @@ mod tests {
 
         let viewport_size = cx
             .update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx).clear();
                 window.viewport_size()
             })
             .unwrap();
@@ -6163,7 +6163,7 @@ mod tests {
         });
 
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx).clear();
         })
         .unwrap();
 
