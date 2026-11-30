@@ -435,11 +435,6 @@ impl<D: PickerDelegate> Picker<D> {
             if let Some(action) = self.delegate.selected_index_changed(ix, window, cx) {
                 action(window, cx);
             }
-            if let Some(preview) = &mut self.preview
-                && let Some(update) = self.delegate.try_get_preview_data_for_match(cx)
-            {
-                preview.update(update, window, cx);
-            }
         }
     }
 
