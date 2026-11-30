@@ -14,7 +14,6 @@ use std::{
     rc::Rc,
     time::Duration,
 };
-use theme::BufferLineHeight;
 use web_time::Instant;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
