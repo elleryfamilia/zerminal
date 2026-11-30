@@ -790,7 +790,10 @@ mod tests {
     };
     use futures::StreamExt;
     use gpui::{Modifiers, MousePressureEvent, PressureStage};
-    use std::sync::Arc;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     use indoc::indoc;
     use lsp::request::{GotoDefinition, GotoTypeDefinition};
     use multi_buffer::MultiBufferOffset;

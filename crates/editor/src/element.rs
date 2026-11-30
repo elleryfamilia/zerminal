@@ -12859,7 +12859,7 @@ mod tests {
         );
 
         cx.update(|_, cx| {
-            settings::SettingsStore::update_global(cx, |store, cx| {
+            cx.update_global::<settings::SettingsStore, _>(|store, cx| {
                 store.update_user_settings(cx, |settings| {
                     settings.editor.scrollbar.get_or_insert_default().cursors = Some(false);
                 });
