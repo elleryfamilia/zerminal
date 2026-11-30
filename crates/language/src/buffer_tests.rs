@@ -19,7 +19,7 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use syntax_map::TreeSitterOptions;
+use syntax_map::{MAX_BYTES_TO_QUERY, TreeSitterOptions};
 use text::network::Network;
 use text::{BufferId, LineEnding};
 use text::{Point, ToPoint};
@@ -1385,7 +1385,9 @@ fn test_bracket_colorization_indices_remain_stable_across_row_chunks(cx: &mut Ap
         "fixture should exceed the bounded tree-sitter query window"
     );
 
-    let buffer = cx.new(|cx| Buffer::local(text.clone(), cx).with_language(json_lang(), cx));
+    let buffer = cx.new(|cx| {
+        Buffer::local(text.clone(), cx).with_language(std::sync::Arc::new(json_lang()), cx)
+    });
     let snapshot = buffer.update(cx, |buffer, _| buffer.snapshot());
 
     let late_open_offset = property_object_open_offsets[400];
@@ -4904,4 +4906,68 @@ fn test_formatted_chunks(cx: &mut gpui::App) {
             );
         }
     }
+}
+
+fn color_index_for_open<S: std::hash::BuildHasher>(
+    matches: &std::collections::HashMap<Range<BufferRow>, Vec<BracketMatch<usize>>, S>,
+    open_offset: usize,
+) -> Option<usize> {
+    matches
+        .values()
+        .flatten()
+        .find(|bracket_match| bracket_match.open_range.start == open_offset)
+        .and_then(|bracket_match| bracket_match.color_index)
+}
+
+fn c_lang() -> std::sync::Arc<Language> {
+    std::sync::Arc::new(
+        Language::new(
+            LanguageConfig {
+                name: "C".into(),
+                ..Default::default()
+            },
+            Some(tree_sitter_c::LANGUAGE.into()),
+        )
+        .with_outline_query(include_str!("../../grammars/src/c/outline.scm"))
+        .unwrap()
+        .with_brackets_query(include_str!("../../grammars/src/c/brackets.scm"))
+        .unwrap(),
+    )
+}
+
+#[track_caller]
+fn assert_has_syntax_errors(snapshot: &BufferSnapshot) {
+    assert!(
+        snapshot
+            .syntax
+            .layers_for_range(0..snapshot.len(), &snapshot.text, true)
+            .any(|layer| layer.node().has_error()),
+        "the fixture should parse with syntax errors"
+    );
+}
+
+/// Pairs bracket characters anywhere in `text`, including inside string literals.
+#[track_caller]
+fn stack_paired_brackets(
+    text: &str,
+    open: char,
+    close: char,
+) -> (Vec<(Range<usize>, Range<usize>)>, Vec<Range<usize>>) {
+    let mut open_offsets = Vec::new();
+    let mut pairs = Vec::new();
+    for (offset, character) in text.char_indices() {
+        if character == open {
+            open_offsets.push(offset);
+        } else if character == close {
+            let Some(open_offset) = open_offsets.pop() else {
+                panic!("unexpected closing {close} at offset {offset}");
+            };
+            pairs.push((open_offset..open_offset + 1, offset..offset + 1));
+        }
+    }
+    let unmatched_opens = open_offsets
+        .into_iter()
+        .map(|offset| offset..offset + 1)
+        .collect::<Vec<_>>();
+    (pairs, unmatched_opens)
 }
