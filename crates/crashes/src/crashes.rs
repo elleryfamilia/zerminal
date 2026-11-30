@@ -143,13 +143,13 @@ async fn connect_and_keepalive(crash_init: InitCrashHandler, handler: CrashHandl
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     if let Some(address) = abort_message_address() {
-        send_crash_server_message(
-            &client,
-            CrashServerMessage::AbortMessageLocation(AbortMessageLocation {
-                pid: process::id(),
-                address,
-            }),
-        );
+        // The crash handler is not registered yet, so this queues the message
+        // and it is flushed with the rest of `PENDING_CRASH_SERVER_MESSAGES`
+        // below.
+        send_crash_server_message(CrashServerMessage::AbortMessageLocation(AbortMessageLocation {
+            pid: process::id(),
+            address,
+        }));
     }
 
     #[cfg(target_os = "linux")]
