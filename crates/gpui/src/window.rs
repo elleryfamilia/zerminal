@@ -2355,6 +2355,13 @@ impl Window {
         self.text_style().line_height_in_pixels(self.rem_size())
     }
 
+    /// Rounds a logical value to the nearest device pixel.
+    #[inline]
+    pub fn pixel_snap_f64(&self, value: f64) -> f64 {
+        let scale_factor = f64::from(self.scale_factor());
+        round_half_toward_zero_f64(value * scale_factor) / scale_factor
+    }
+
     /// Call to prevent the default action of an event. Currently only used to prevent
     /// parent elements from becoming focused on mouse down.
     pub fn prevent_default(&mut self) {
@@ -6227,5 +6234,14 @@ mod tests {
             })
             .unwrap();
         assert_eq!(b_focus_count.get(), 1);
+    }
+}
+
+fn round_half_toward_zero_f64(value: f64) -> f64 {
+    let truncated = value.trunc();
+    if (value - truncated).abs() == 0.5 {
+        truncated
+    } else {
+        value.round()
     }
 }

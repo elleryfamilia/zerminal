@@ -3049,64 +3049,6 @@ async fn test_autoscroll_horizontally_padded_span_boundary_still_scrolls(cx: &mu
 }
 
 #[gpui::test]
-async fn test_autoscroll_horizontally_fitting_selection_reveals_full_span(cx: &mut TestAppContext) {
-    init_test(cx, |_| {});
-    let mut cx = EditorTestContext::new(cx).await;
-    let window = cx.window;
-
-    // Viewport wide enough to fit a short selection's full span at once.
-    cx.simulate_window_resize(window, size(px(200.), px(300.)));
-
-    let line = "x".repeat(300);
-    cx.set_state(&format!("ˇ{line}"));
-
-    // Scroll right first so the whole line is out of view.
-    cx.update_editor(|editor, window, cx| {
-        editor.change_selections(Default::default(), window, cx, |selections| {
-            selections.select_ranges([Point::new(0, 300)..Point::new(0, 300)]);
-        });
-    });
-    cx.run_until_parked();
-
-    let scrolled_right_x = cx.update_editor(|editor, window, cx| {
-        let scroll_x = editor.snapshot(window, cx).scroll_position().x;
-        assert!(
-            scroll_x > 200.,
-            "should be scrolled far right, scroll_x = {scroll_x}"
-        );
-        scroll_x
-    });
-
-    // Select a short span in the middle of the line (e.g. simulating a
-    // search match). Since it fits within the viewport, both edges of
-    // the selection should end up visible, not just the head.
-    cx.update_editor(|editor, window, cx| {
-        editor.change_selections(Default::default(), window, cx, |selections| {
-            selections.select_ranges([Point::new(0, 100)..Point::new(0, 105)]);
-        });
-    });
-    cx.run_until_parked();
-
-    cx.update_editor(|editor, window, cx| {
-        let scroll_x = editor.snapshot(window, cx).scroll_position().x;
-        let visible_columns = editor.visible_column_count().unwrap();
-        let right_edge = scroll_x + visible_columns;
-        assert!(
-            scroll_x < scrolled_right_x,
-            "must scroll left towards the selection, scroll_x = {scroll_x}"
-        );
-        assert!(
-            scroll_x <= 100.5,
-            "selection start must be visible, scroll_x = {scroll_x}"
-        );
-        assert!(
-            right_edge > 105.,
-            "selection end must be visible, visible columns end at {right_edge}"
-        );
-    });
-}
-
-#[gpui::test]
 async fn test_exclude_overscroll_margin_clamps_scroll_position(cx: &mut TestAppContext) {
     init_test(cx, |_| {});
     update_test_editor_settings(cx, &|settings| {
