@@ -4749,6 +4749,11 @@ impl GitPanel {
         window: &Window,
         cx: &mut Context<Self>,
     ) {
+        let focus_handle = context_menu.focus_handle(cx);
+        window.defer(cx, move |window, cx| {
+            window.focus(&focus_handle, cx);
+        });
+
         let subscription = cx.subscribe_in(
             &context_menu,
             window,
