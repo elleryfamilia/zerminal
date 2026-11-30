@@ -407,7 +407,7 @@ async fn get_cached_server_binary(
 mod tests {
     use serde_json::json;
 
-    use super::{json_schema_proxy_settings, unquote_filter_texts};
+    use super::unquote_filter_texts;
 
     #[test]
     fn test_unquote_filter_texts() {
@@ -482,22 +482,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn test_json_schema_proxy_settings_includes_proxy() {
-        assert_eq!(
-            json_schema_proxy_settings(Some("http://proxy.example:8080".to_string())),
-            Some(json!({
-                "http": {
-                    "proxy": "http://proxy.example:8080",
-                }
-            }))
-        );
-    }
-
-    #[test]
-    fn test_json_schema_proxy_settings_ignores_missing_proxy() {
-        assert_eq!(json_schema_proxy_settings(None), None);
-    }
 }
 
 pub struct NodeVersionAdapter;

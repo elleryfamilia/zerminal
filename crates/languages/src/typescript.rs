@@ -895,7 +895,9 @@ async fn get_cached_ts_server_binary(
 mod tests {
     use std::path::Path;
 
-    use gpui::{AppContext as _, BackgroundExecutor, TestAppContext};
+    use gpui::{AppContext as _, BackgroundExecutor, Hsla, TestAppContext};
+    use rope::Rope;
+    use theme::SyntaxTheme;
     use project::FakeFs;
     use serde_json::json;
     use task::TaskTemplates;
@@ -927,8 +929,7 @@ mod tests {
 
             assert_eq!(
                 language
-                    .highlight_text(&source, 0..source.len())
-                    .collect::<Vec<_>>(),
+                    .highlight_text(&source, 0..source.len()),
                 vec![(6..9, class_highlight), (29..32, class_highlight)],
                 "{} class instantiations should use the type.class highlight",
                 language.name()
@@ -962,7 +963,7 @@ mod tests {
 
             let highlights = language
                 .highlight_text(&source, 0..source.len())
-                .collect::<Vec<_>>();
+                ;
 
             for expected in [
                 (17..21, builtin_highlight),
@@ -1003,8 +1004,7 @@ mod tests {
 
             assert_eq!(
                 language
-                    .highlight_text(&source, 0..source.len())
-                    .collect::<Vec<_>>(),
+                    .highlight_text(&source, 0..source.len()),
                 vec![
                     (14..20, type_highlight),
                     (32..40, function_highlight),

@@ -811,6 +811,10 @@ mod tests {
     use theme::SyntaxTheme;
     use unindent::Unindent as _;
 
+    fn go_language() -> std::sync::Arc<language::Language> {
+        language("go", tree_sitter_go::LANGUAGE.into())
+    }
+
     #[gpui::test]
     async fn test_go_label_for_completion() {
         let adapter = Arc::new(GoLspAdapter);
