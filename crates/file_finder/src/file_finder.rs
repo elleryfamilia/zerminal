@@ -1517,34 +1517,13 @@ impl FileFinderDelegate {
             }
         });
 
-        let selection_query = self.latest_search_query.clone();
         let finder = self.file_finder.clone();
         let workspace = self.workspace.clone();
 
         cx.spawn_in(window, async move |_, mut cx| {
-            let item = open_task
+            open_task
                 .await
                 .notify_workspace_async_err(workspace, &mut cx)?;
-            if let Some(active_editor) = item.downcast::<Editor>() {
-                active_editor
-                    .downgrade()
-                    .update_in(cx, |editor, window, cx| {
-                        let Some(buffer) = editor.buffer().read(cx).as_singleton() else {
-                            return;
-                        };
-                        let buffer_snapshot = buffer.read(cx).snapshot();
-                        let Some(selection_query) = selection_query.as_ref() else {
-                            return;
-                        };
-                        let Some(selection_range) =
-                            selection_query.selection_range(&buffer_snapshot)
-                        else {
-                            return;
-                        };
-                        editor.go_to_singleton_buffer_range(selection_range, window, cx);
-                    })
-                    .log_err();
-            }
             if dismiss_after_open {
                 finder.update(cx, |_, cx| cx.emit(DismissEvent)).ok()?;
             }
