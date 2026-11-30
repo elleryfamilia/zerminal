@@ -3,7 +3,6 @@ use anyhow::Result;
 use anyhow::anyhow;
 use async_trait::async_trait;
 use collections::HashMap;
-use parking_lot::Mutex;
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
 use semver::Version as SemanticVersion;
 use std::collections::BTreeMap;
@@ -52,7 +51,6 @@ pub struct DockerConnectionOptions {
 }
 
 pub(crate) struct DockerExecConnection {
-    proxy_process: Mutex<Option<u32>>,
     remote_dir_for_server: String,
     remote_binary_relpath: Option<Arc<RelPath>>,
     connection_options: DockerConnectionOptions,
@@ -68,7 +66,6 @@ impl DockerExecConnection {
         cx: &mut AsyncApp,
     ) -> Result<Self> {
         let mut this = Self {
-            proxy_process: Mutex::new(None),
             remote_dir_for_server: "/".to_string(),
             remote_binary_relpath: None,
             connection_options,
@@ -603,21 +600,6 @@ impl DockerExecConnection {
         }
         Ok(())
     }
-
-    fn kill_inner(&self) -> Result<()> {
-        if let Some(pid) = self.proxy_process.lock().take() {
-            if let Ok(_) = util::command::new_command("kill")
-                .arg(pid.to_string())
-                .spawn()
-            {
-                Ok(())
-            } else {
-                Err(anyhow::anyhow!("Failed to kill process"))
-            }
-        } else {
-            Ok(())
-        }
-    }
 }
 
 #[async_trait(?Send)]
@@ -635,13 +617,6 @@ impl RemoteConnection for DockerExecConnection {
         delegate: Arc<dyn RemoteClientDelegate>,
         cx: &mut AsyncApp,
     ) -> Task<Result<i32>> {
-        // We'll try connecting anew every time we open a devcontainer, so proactively try to kill any old connections.
-        if !self.has_been_killed() {
-            if let Err(e) = self.kill_inner() {
-                return Task::ready(Err(e));
-            };
-        }
-
         delegate.set_status(Some("Starting proxy"), cx);
 
         let Some(remote_binary_relpath) = self.remote_binary_relpath.clone() else {
@@ -694,9 +669,6 @@ impl RemoteConnection for DockerExecConnection {
             )));
         };
 
-        let mut proxy_process = self.proxy_process.lock();
-        *proxy_process = Some(child.id());
-
         cx.spawn(async move |cx| {
             super::handle_rpc_messages_over_child_process_stdio(
                 child,
@@ -735,11 +707,11 @@ impl RemoteConnection for DockerExecConnection {
     }
 
     async fn kill(&self) -> Result<()> {
-        self.kill_inner()
+        Ok(())
     }
 
     fn has_been_killed(&self) -> bool {
-        self.proxy_process.lock().is_none()
+        false
     }
 
     fn build_command(
@@ -838,5 +810,279 @@ impl RemoteConnection for DockerExecConnection {
 
     fn default_system_shell(&self) -> String {
         String::from("/bin/sh")
+    }
+}
+
+fn push_environment<'a>(
+    args: &mut Vec<String>,
+    environment: impl IntoIterator<Item = (&'a String, &'a String)>,
+) {
+    for (name, value) in environment {
+        if !is_valid_environment_name(name) {
+            log::warn!("Skipping environment variable with invalid name");
+            continue;
+        }
+        args.push("-e".to_string());
+        args.push(format!("{name}={value}"));
+    }
+}
+
+fn redact_arguments(docker_cli: &str, subcommand: &str, args: &[impl AsRef<str>]) -> String {
+    let mut redacted = format!("{docker_cli:?} {subcommand:?}");
+    let mut next_argument_is_environment = false;
+
+    for arg in args {
+        let arg = arg.as_ref();
+        let argument = if next_argument_is_environment {
+            next_argument_is_environment = false;
+            redact_environment(arg)
+        } else if arg == "-e" {
+            next_argument_is_environment = true;
+            arg.to_string()
+        } else {
+            redact_command(arg)
+        };
+        write!(redacted, " {argument:?}").ok();
+    }
+
+    redacted
+}
+
+fn docker_command_error(
+    docker_cli: &str,
+    subcommand: &str,
+    args: &[impl AsRef<str>],
+    stderr: &str,
+) -> String {
+    format!(
+        "failed to run command {}: {}",
+        redact_arguments(docker_cli, subcommand, args),
+        redact_command(stderr)
+    )
+}
+
+fn redact_environment(assignment: &str) -> String {
+    match assignment.split_once('=') {
+        Some((name, _)) => format!("{name}=<redacted>"),
+        None => assignment.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redacts_forwarded_env() {
+        let connection = connection(&[
+            ("DATABASE_URL", "postgres://user:password@host/db"),
+            ("GH_TOKEN", "ghp_supersecret"),
+            ("PATH", "/usr/bin"),
+            ("lowercase_token", "secret"),
+        ]);
+
+        assert_eq!(
+            redacted_docker_exec(&connection, &[], &["-c", "echo hi"]),
+            concat!(
+                "\"docker\" \"exec\" \"-w\" \"/workspace\" \"-u\" \"user\"",
+                " \"-e\" \"DATABASE_URL=<redacted>\" \"-e\" \"GH_TOKEN=<redacted>\"",
+                " \"-e\" \"PATH=<redacted>\" \"-e\" \"lowercase_token=<redacted>\"",
+                " \"container_id\" \"sh\" \"-c\" \"echo hi\""
+            )
+        );
+    }
+
+    #[test]
+    fn preserves_argument_boundaries_and_escapes_control_characters() {
+        let connection = connection(&[]);
+
+        assert_eq!(
+            redacted_docker_exec(&connection, &[], &["-c", "first argument\nsecond argument"]),
+            concat!(
+                "\"docker\" \"exec\" \"-w\" \"/workspace\" \"-u\" \"user\"",
+                " \"container_id\" \"sh\" \"-c\" \"first argument\\nsecond argument\""
+            )
+        );
+    }
+
+    #[test]
+    fn redacts_assignments_in_command_arguments() {
+        assert_eq!(
+            redact_arguments(
+                "docker",
+                "exec",
+                &["container_id", "sh", "-c", "GH_TOKEN=ghp_supersecret run"]
+            ),
+            concat!(
+                "\"docker\" \"exec\" \"container_id\" \"sh\" \"-c\"",
+                " \"GH_TOKEN=\\\"[REDACTED]\\\" run\""
+            )
+        );
+    }
+
+    #[test]
+    fn redacts_failure_message() {
+        let connection = connection(&[("API_KEY", "remote-secret")]);
+        let env = [("COMMAND_SECRET".to_string(), "command-secret".to_string())]
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        let args = connection.docker_exec_arguments("sh", None, &env, &["-c", "echo hi"]);
+
+        assert_eq!(
+            docker_command_error(
+                connection.docker_cli(),
+                "exec",
+                &args,
+                "sh: 1: /usr/local/cargo/bin/zed-remote-server: not found\nGH_TOKEN=ghp_supersecret run",
+            ),
+            concat!(
+                "failed to run command \"docker\" \"exec\" \"-u\" \"user\"",
+                " \"-e\" \"API_KEY=<redacted>\" \"-e\" \"COMMAND_SECRET=<redacted>\"",
+                " \"container_id\" \"sh\" \"-c\" \"echo hi\"",
+                ": sh: 1: /usr/local/cargo/bin/zed-remote-server: not found\nGH_TOKEN=\"[REDACTED]\" run"
+            )
+        );
+    }
+
+    #[test]
+    fn skips_invalid_env_names() {
+        let connection = connection(&[
+            ("", "empty"),
+            ("NAME=VALUE", "equals"),
+            ("LINE\nBREAK", "newline"),
+            ("NAME\0NUL", "nul"),
+            ("GH_TOKEN", "ghp_supersecret"),
+        ]);
+        let env = HashMap::default();
+        let program_args = Vec::<&str>::new();
+        let args = connection.docker_exec_arguments("sh", None, &env, &program_args);
+
+        assert_eq!(
+            args,
+            vec![
+                "-u",
+                "user",
+                "-e",
+                "GH_TOKEN=ghp_supersecret",
+                "container_id",
+                "sh"
+            ]
+        );
+    }
+
+    #[test]
+    fn uses_podman_cli() {
+        let mut connection = connection(&[("GH_TOKEN", "ghp_supersecret")]);
+        connection.connection_options.use_podman = true;
+
+        assert_eq!(
+            redacted_docker_exec(&connection, &[], &[]),
+            concat!(
+                "\"podman\" \"exec\" \"-w\" \"/workspace\" \"-u\" \"user\"",
+                " \"-e\" \"GH_TOKEN=<redacted>\" \"container_id\" \"sh\""
+            )
+        );
+    }
+
+    #[test]
+    fn test_build_stdio_command() -> Result<()> {
+        let mut connection = connection(&[("API_KEY", "remote-secret"), ("NAME\0NUL", "dropped")]);
+        let command = |env, working_dir: Option<&str>| RemoteCommand {
+            program: String::from("agent"),
+            args: vec![String::from("--token=argument-secret")],
+            env,
+            working_dir: working_dir.map(str::to_owned),
+        };
+        assert_eq!(
+            connection
+                .build_stdio_command(command(HashMap::default(), None))
+                .unwrap_err()
+                .to_string(),
+            "Remote binary path not set"
+        );
+
+        connection.remote_binary_relpath = Some(Arc::from(RelPath::from_unix_str(
+            ".local/share/zed/remote server",
+        )?));
+        for (env_override, working_dir, expected_working_dir, use_podman, expected_program) in [
+            (None, None, None, false, "docker"),
+            (
+                Some("agent-secret"),
+                Some("~/project"),
+                Some("/tmp/zed/project"),
+                true,
+                "podman",
+            ),
+            (
+                None,
+                Some("/workspace"),
+                Some("/workspace"),
+                false,
+                "docker",
+            ),
+        ] {
+            connection.connection_options.use_podman = use_podman;
+            let expected_env = HashMap::from_iter([(
+                String::from("API_KEY"),
+                String::from(env_override.unwrap_or("remote-secret")),
+            )]);
+            let expected_payload = command(expected_env, expected_working_dir).encode()?;
+            let mut env = env_override
+                .map(|value| (String::from("API_KEY"), value.to_owned()))
+                .into_iter()
+                .collect::<HashMap<_, _>>();
+            env.insert(String::from("NAME=VALUE"), String::from("dropped"));
+            let (template, payload) = connection.build_stdio_command(command(env, working_dir))?;
+            assert_eq!(template.program, expected_program);
+            let mut expected_args = vec!["exec", "-u", "user"];
+            if let Some(expected_working_dir) = expected_working_dir {
+                expected_args.extend(["-w", expected_working_dir]);
+            }
+            expected_args.extend([
+                "-i",
+                "container_id",
+                "/tmp/zed/.local/share/zed/remote server",
+                "exec",
+            ]);
+            assert_eq!(template.args, expected_args);
+            assert_eq!(template.env, HashMap::default());
+            assert_eq!(payload, expected_payload);
+        }
+        Ok(())
+    }
+
+    fn connection(remote_env: &[(&str, &str)]) -> DockerExecConnection {
+        DockerExecConnection {
+            remote_dir_for_server: "/tmp/zed".to_string(),
+            remote_binary_relpath: None,
+            connection_options: DockerConnectionOptions {
+                name: "container".to_string(),
+                container_id: "container_id".to_string(),
+                remote_user: "user".to_string(),
+                upload_binary_over_docker_exec: false,
+                use_podman: false,
+                remote_env: remote_env
+                    .iter()
+                    .map(|(key, value)| (key.to_string(), value.to_string()))
+                    .collect(),
+            },
+            remote_platform: None,
+            os_version: None,
+            path_style: None,
+            shell: "/bin/sh".to_string(),
+        }
+    }
+
+    fn redacted_docker_exec(
+        connection: &DockerExecConnection,
+        env: &[(&str, &str)],
+        program_args: &[&str],
+    ) -> String {
+        let env = env
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect::<HashMap<_, _>>();
+        let args = connection.docker_exec_arguments("sh", Some("/workspace"), &env, program_args);
+        redact_arguments(connection.docker_cli(), "exec", &args)
     }
 }
