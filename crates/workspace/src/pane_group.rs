@@ -553,20 +553,6 @@ impl Member {
                     };
                 }
 
-                let is_maximized = if let Some(maximized) = maximized {
-                    if maximized.upgrade().as_ref() != Some(pane) {
-                        return PaneRenderResult {
-                            element: div().into_any(),
-                            contains_active_pane: false,
-                            #[cfg(any(test, feature = "test-support"))]
-                            decorated_pane_ix: None,
-                        };
-                    }
-                    true
-                } else {
-                    false
-                };
-
                 let decoration = render_cx.decorate(pane, cx);
                 let is_active = pane == render_cx.active_pane();
 

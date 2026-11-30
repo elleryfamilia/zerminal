@@ -1390,7 +1390,6 @@ pub struct Workspace {
     _panels_task: Option<Task<Result<()>>>,
     sidebar_focus_handle: Option<FocusHandle>,
     multi_workspace: Option<WeakEntity<MultiWorkspace>>,
-    active_worktree_creation: ActiveWorktreeCreation,
     deferred_save_items: Vec<Box<dyn WeakItemHandle>>,
 }
 
@@ -1814,9 +1813,6 @@ impl Workspace {
             removing: false,
             sidebar_focus_handle: None,
             multi_workspace,
-            active_worktree_creation: ActiveWorktreeCreation::default(),
-            open_in_dev_container: false,
-            _dev_container_task: None,
             deferred_save_items: Vec::new(),
         }
     }
@@ -12765,7 +12761,6 @@ mod tests {
     ) -> pane_group::PaneRenderResult {
         workspace.center.root.render(
             0,
-            None,
             None,
             &PaneRenderContext {
                 follower_states: &workspace.follower_states,
