@@ -3621,29 +3621,6 @@ mod tests {
     use crate::{AppContext as _, Context, InputEvent, MouseMoveEvent, TestAppContext};
     use std::rc::Weak;
 
-    struct HoverListenerLayoutTestView {
-        target_left: Pixels,
-        hover_transitions: Rc<RefCell<Vec<bool>>>,
-    }
-
-    impl Render for HoverListenerLayoutTestView {
-        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
-            let hover_transitions = self.hover_transitions.clone();
-            div().relative().size_full().child(
-                div()
-                    .id("hover-target")
-                    .absolute()
-                    .left(self.target_left)
-                    .top_0()
-                    .size(px(20.))
-                    .on_click(|_, _, _| {})
-                    .on_hover(move |is_hovered, _, _| {
-                        hover_transitions.borrow_mut().push(*is_hovered);
-                    }),
-            )
-        }
-    }
-
     struct TestTooltipView;
 
     impl Render for TestTooltipView {

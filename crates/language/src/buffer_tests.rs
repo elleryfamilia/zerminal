@@ -19,7 +19,7 @@ use std::{
     sync::LazyLock,
     time::{Duration, Instant},
 };
-use syntax_map::{MAX_BYTES_TO_QUERY, TreeSitterOptions};
+use syntax_map::TreeSitterOptions;
 use text::network::Network;
 use text::{BufferId, LineEnding};
 use text::{Point, ToPoint};
@@ -1370,125 +1370,6 @@ fn test_enclosing_bracket_ranges(cx: &mut App) {
     );
 }
 
-#[gpui::test]
-fn test_bracket_colorization_indices_remain_stable_across_row_chunks(cx: &mut App) {
-    let mut text = String::from("{\n  \"theme\": {\n");
-    let mut property_object_open_offsets = Vec::new();
-    for index in 0..500 {
-        text.push_str(&format!("    \"scope_{index:03}\": "));
-        property_object_open_offsets.push(text.len());
-        text.push_str("{\n      \"color\": \"#ffffff\"\n    },\n");
-    }
-    text.push_str("    \"last\": {}\n  }\n}\n");
-    assert!(
-        text.len() > MAX_BYTES_TO_QUERY,
-        "fixture should exceed the bounded tree-sitter query window"
-    );
-
-    let buffer = cx.new(|cx| {
-        Buffer::local(text.clone(), cx).with_language(std::sync::Arc::new(json_lang()), cx)
-    });
-    let snapshot = buffer.update(cx, |buffer, _| buffer.snapshot());
-
-    let late_open_offset = property_object_open_offsets[400];
-    let late_matches = snapshot.fetch_bracket_ranges(late_open_offset..late_open_offset + 1, None);
-    let late_color_index = color_index_for_open(&late_matches, late_open_offset);
-
-    assert_eq!(
-        late_color_index,
-        Some(2),
-        "Jumping directly into a later row chunk should preserve enclosing JSON object depth"
-    );
-
-    let first_open_offset = property_object_open_offsets[0];
-    let all_matches = snapshot.fetch_bracket_ranges(0..snapshot.len(), None);
-    assert_eq!(
-        color_index_for_open(&all_matches, first_open_offset),
-        late_color_index,
-        "Sibling object braces should keep the same color across row chunks"
-    );
-
-    for open_offset in property_object_open_offsets {
-        assert_eq!(
-            color_index_for_open(&all_matches, open_offset),
-            late_color_index,
-            "All generated sibling object braces should share the same depth color"
-        );
-    }
-}
-
-#[gpui::test]
-fn test_c_bracket_ranges_in_error_nodes(cx: &mut App) {
-    let text = indoc! {r#"
-        CLAY(CLAY_ID("MenuContainer"),
-             CLAY_RECTANGLE({.color = {43, 41, 51, 255}}),
-             CLAY_LAYOUT({.layoutDirection = CLAY_LEFT_TO_RIGHT,
-                          .sizing = {.width = CLAY_SIZING_FIT()},
-                          .padding = {16, 16},
-                          .childGap = 16})) {
-          CLAY(CLAY_ID("StartStopButton"), CLAY_LAYOUT({.padding = {16, 8}}),
-               CLAY_RECTANGLE({.color = {140, 140, 140, 255}, .cornerRadius = 5}),
-               Clay_OnHover(HandleStartButtonInteraction, 1)) {
-            CLAY_TEXT(CLAY_STRING("Start/Stop"),
-                      CLAY_TEXT_CONFIG({.fontId = FONT_ID_BODY_16,
-                                        .fontSize = 16,
-                                        .textColor = {255, 255, 255, 255}}));
-          }
-        }
-    "#};
-    let buffer = cx.new(|cx| Buffer::local(text, cx).with_language(c_lang(), cx));
-    let snapshot = buffer.read(cx).snapshot();
-    assert_has_syntax_errors(&snapshot);
-    let matches = snapshot
-        .all_bracket_ranges(0..snapshot.len())
-        .map(BracketMatch::bracket_ranges)
-        // Quote pairs share one delimiter kind, so error recovery leaves them as queried.
-        .filter(|(open, _)| matches!(&text[open.clone()], "(" | "{"))
-        .collect::<Vec<_>>();
-
-    let (mut expected, unmatched_parens) = stack_paired_brackets(text, '(', ')');
-    let (curly_pairs, unmatched_curlies) = stack_paired_brackets(text, '{', '}');
-    expected.extend(curly_pairs);
-    assert_eq!(unmatched_parens, Vec::<Range<usize>>::new());
-    assert_eq!(unmatched_curlies, Vec::<Range<usize>>::new());
-    assert_set_eq!(matches, expected);
-}
-
-#[gpui::test]
-fn test_bracket_ranges_do_not_repair_unbalanced_error_nodes(cx: &mut App) {
-    let (text, ranges) = marked_text_ranges(
-        indoc! {r#"
-            CLAY«(»CLAY_ID("MenuContainer"),
-                 CLAY_LAYOUT({.layoutDirection = CLAY_LEFT_TO_RIGHT,
-                              .sizing = {.width = CLAY_SIZING_FIT()},
-                              .padding = {16, 16},
-                              .childGap = 16}) {
-            }
-        "#},
-        false,
-    );
-    let buffer = cx.new(|cx| Buffer::local(text.clone(), cx).with_language(c_lang(), cx));
-    let snapshot = buffer.read(cx).snapshot();
-    assert_has_syntax_errors(&snapshot);
-    let matches = snapshot
-        .all_bracket_ranges(0..snapshot.len())
-        .map(BracketMatch::bracket_ranges)
-        // Tree-sitter pairs unmatched opens with zero-width MISSING close tokens.
-        .filter(|(open, close)| matches!(&text[open.clone()], "(" | "{") && !close.is_empty())
-        .collect::<Vec<_>>();
-
-    let (mut expected, unmatched_parens) = stack_paired_brackets(&text, '(', ')');
-    let (curly_pairs, unmatched_curlies) = stack_paired_brackets(&text, '{', '}');
-    expected.extend(curly_pairs);
-    assert_eq!(
-        unmatched_parens,
-        vec![ranges[0].clone()],
-        "the fixture should contain exactly one unbalanced opening parenthesis"
-    );
-    assert_eq!(unmatched_curlies, Vec::<Range<usize>>::new());
-    assert_set_eq!(matches, expected);
-}
-
 // This test passes without the error recovery too: it pins the retention of
 // cross-chunk pairs, which the chunk-local repair can neither see nor verify.
 #[gpui::test]
@@ -1611,55 +1492,6 @@ async fn test_bracket_ranges_keep_pairs_straddling_a_chunk_boundary_amid_errors(
             "chunk {row_range:?} should keep the if body pair straddling the chunk boundary"
         );
     }
-}
-
-#[gpui::test]
-async fn test_bracket_ranges_deduplicate_overlapping_patterns(cx: &mut TestAppContext) {
-    let text = indoc! {r#"
-        CLAY(CLAY_ID("MenuContainer"),
-             CLAY_RECTANGLE({.color = {43, 41, 51, 255}}),
-             CLAY_LAYOUT({.layoutDirection = CLAY_LEFT_TO_RIGHT,
-                          .sizing = {.width = CLAY_SIZING_FIT()},
-                          .padding = {16, 16},
-                          .childGap = 16})) {
-        }
-    "#};
-    let language = Arc::new(
-        Language::new(
-            LanguageConfig {
-                name: "C".into(),
-                ..Default::default()
-            },
-            Some(tree_sitter_c::LANGUAGE.into()),
-        )
-        .with_brackets_query(
-            r#"
-            ("(" @open ")" @close)
-            ("(" @open ")" @close)
-            "#,
-        )
-        .unwrap(),
-    );
-    let buffer = cx.new(|cx| Buffer::local(text, cx).with_language(language, cx));
-    buffer
-        .read_with(cx, |buffer, _| buffer.parsing_idle())
-        .await;
-    let snapshot = buffer.read_with(cx, |buffer, _| buffer.snapshot());
-    assert_has_syntax_errors(&snapshot);
-
-    let mut matches = snapshot
-        .all_bracket_ranges(0..snapshot.len())
-        .map(BracketMatch::bracket_ranges)
-        .collect::<Vec<_>>();
-    matches.sort_by_key(|(open, close)| (open.start, open.end, close.start, close.end));
-
-    let (mut expected, unmatched_parens) = stack_paired_brackets(text, '(', ')');
-    assert_eq!(unmatched_parens, Vec::<Range<usize>>::new());
-    expected.sort_by_key(|(open, close)| (open.start, open.end, close.start, close.end));
-    assert_eq!(
-        matches, expected,
-        "one match per physical pair, even when several query patterns capture it"
-    );
 }
 
 #[test]

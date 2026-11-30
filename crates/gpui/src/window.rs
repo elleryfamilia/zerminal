@@ -1265,7 +1265,7 @@ impl Window {
             show,
             kind,
             is_movable,
-            app_owns_titlebar_drag,
+            app_owns_titlebar_drag: _,
             inactive_frame_interval,
             is_resizable,
             is_minimizable,
