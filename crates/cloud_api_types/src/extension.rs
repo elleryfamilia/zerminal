@@ -46,6 +46,10 @@ pub enum ExtensionProvides {
     SlashCommands,
     IndexedDocsProviders,
     Snippets,
+    /// Extensions that ship debug adapters. The registry still reports these,
+    /// and this build has no debugger, so the variant exists only so the
+    /// registry response parses.
+    DebugAdapters,
 }
 
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
