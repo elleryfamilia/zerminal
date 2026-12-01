@@ -272,14 +272,6 @@ impl TaskContexts {
             .map(|(_, context)| context)
     }
 
-    /// Re-resolves a previously resolved task against the current contexts, so that
-    /// any context-dependent variables (e.g. the active file or selection) reflect the
-    /// editor's current state rather than the state from when the task was first run.
-    /// If none of the contexts resolve, the original `resolved_task` is returned unchanged.
-    fn reresolve_task(&self, kind: &TaskSourceKind, resolved_task: &ResolvedTask) -> ResolvedTask {
-        self.resolve_task(kind, resolved_task.original_task())
-            .unwrap_or_else(|| resolved_task.clone())
-    }
 }
 
 impl TaskSourceKind {

@@ -57,9 +57,7 @@ impl merge_from::MergeFrom for AllLanguageSettingsContent {
         //
         self.defaults.merge_from(&other.defaults);
         for language_settings in self.languages.0.values_mut() {
-            let language_servers = language_settings.language_servers.take();
             language_settings.merge_from(&other.defaults);
-            language_settings.language_servers = language_servers;
         }
 
         // A user's language-specific settings override default language-specific settings.
@@ -68,7 +66,6 @@ impl merge_from::MergeFrom for AllLanguageSettingsContent {
                 existing.merge_from(&user_language_settings);
             } else {
                 let mut new_settings = self.defaults.clone();
-                new_settings.language_servers = None;
                 new_settings.merge_from(&user_language_settings);
 
                 self.languages.0.insert(language_name.clone(), new_settings);

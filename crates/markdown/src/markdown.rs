@@ -2057,10 +2057,6 @@ impl Element for MarkdownElement {
                             let is_header = builder.table.in_head;
                             let row_index = builder.table.row_index;
                             let col_index = builder.table.col_index;
-                            let alignment = builder.table.current_cell_alignment();
-                            let text_align = alignment
-                                .and_then(alignment_to_text_align)
-                                .unwrap_or(self.style.base_text_style.text_align);
 
                             builder.push_div(
                                 div()

@@ -4740,17 +4740,6 @@ fn test_formatted_chunks(cx: &mut gpui::App) {
     }
 }
 
-fn color_index_for_open<S: std::hash::BuildHasher>(
-    matches: &std::collections::HashMap<Range<BufferRow>, Vec<BracketMatch<usize>>, S>,
-    open_offset: usize,
-) -> Option<usize> {
-    matches
-        .values()
-        .flatten()
-        .find(|bracket_match| bracket_match.open_range.start == open_offset)
-        .and_then(|bracket_match| bracket_match.color_index)
-}
-
 fn c_lang() -> std::sync::Arc<Language> {
     std::sync::Arc::new(
         Language::new(
@@ -4776,30 +4765,4 @@ fn assert_has_syntax_errors(snapshot: &BufferSnapshot) {
             .any(|layer| layer.node().has_error()),
         "the fixture should parse with syntax errors"
     );
-}
-
-/// Pairs bracket characters anywhere in `text`, including inside string literals.
-#[track_caller]
-fn stack_paired_brackets(
-    text: &str,
-    open: char,
-    close: char,
-) -> (Vec<(Range<usize>, Range<usize>)>, Vec<Range<usize>>) {
-    let mut open_offsets = Vec::new();
-    let mut pairs = Vec::new();
-    for (offset, character) in text.char_indices() {
-        if character == open {
-            open_offsets.push(offset);
-        } else if character == close {
-            let Some(open_offset) = open_offsets.pop() else {
-                panic!("unexpected closing {close} at offset {offset}");
-            };
-            pairs.push((open_offset..open_offset + 1, offset..offset + 1));
-        }
-    }
-    let unmatched_opens = open_offsets
-        .into_iter()
-        .map(|offset| offset..offset + 1)
-        .collect::<Vec<_>>();
-    (pairs, unmatched_opens)
 }

@@ -133,7 +133,7 @@ use std::{
     vec,
 };
 use sum_tree::Dimensions;
-use text::{Anchor, BufferId, LineEnding, OffsetRangeExt, ToPoint as _};
+use text::{Anchor, BufferId, LineEnding, OffsetRangeExt};
 
 use util::{
     ConnectionResult, ResultExt as _, debug_panic, defer, maybe, merge_json_value_into,
@@ -4162,6 +4162,7 @@ impl SymbolLocation {
     }
 }
 
+#[cfg(test)]
 fn should_log_lsp_request_failure(message: &str) -> bool {
     // "content modified" and "server cancelled the request" are noisy failure
     // modes of rust-analyzer where requests are denied before it has loaded a
