@@ -548,7 +548,6 @@ struct MacWindowState {
     first_mouse: bool,
     fullscreen_restore_bounds: Bounds<Pixels>,
     is_exiting_fullscreen: bool,
-    simple_fullscreen_state: Option<SimpleFullscreenState>,
     move_tab_to_new_window_callback: Option<Box<dyn FnMut()>>,
     merge_all_windows_callback: Option<Box<dyn FnMut()>>,
     select_next_tab_callback: Option<Box<dyn FnMut()>>,
@@ -785,6 +784,7 @@ impl MacWindow {
             display_id,
             window_min_size,
             tabbing_identifier,
+            ..
         }: WindowParams,
         cursor_hidden: Arc<AtomicBool>,
         foreground_executor: ForegroundExecutor,
@@ -939,7 +939,6 @@ impl MacWindow {
                 first_mouse: false,
                 fullscreen_restore_bounds: Bounds::default(),
                 is_exiting_fullscreen: false,
-                simple_fullscreen_state: None,
                 move_tab_to_new_window_callback: None,
                 merge_all_windows_callback: None,
                 select_next_tab_callback: None,
@@ -1598,18 +1597,6 @@ impl PlatformWindow for MacWindow {
         }
 
         // Changing the document edited state resets the traffic light position,
-        // so we have to move it again.
-        self.0.lock().move_traffic_light();
-    }
-
-    fn set_document_path(&self, path: Option<&std::path::Path>) {
-        unsafe {
-            let window = self.0.lock().native_window;
-            let filename = path.map_or(ns_string(""), |p| ns_string(&p.to_string_lossy()));
-            let _: () = msg_send![window, setRepresentedFilename: filename];
-        }
-
-        // Changing the document path state resets the traffic light position,
         // so we have to move it again.
         self.0.lock().move_traffic_light();
     }
