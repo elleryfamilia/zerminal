@@ -581,7 +581,7 @@ impl Render for CommitModal {
                 }),
             )
             .w(width)
-            .h_112()
+            .min_h_112()
             .p(container_padding)
             .elevation_3(cx)
             .overflow_hidden()
@@ -596,7 +596,7 @@ impl Render for CommitModal {
                     .id("editor-container")
                     .cursor_text()
                     .p_2()
-                    .size_full()
+                    .flex_1()
                     .gap_2()
                     .justify_between()
                     .rounded(properties.editor_border_radius())

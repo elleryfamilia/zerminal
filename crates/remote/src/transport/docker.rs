@@ -3,16 +3,17 @@ use anyhow::Result;
 use anyhow::anyhow;
 use async_trait::async_trait;
 use collections::HashMap;
-use parking_lot::Mutex;
 use release_channel::{AppCommitSha, AppVersion, ReleaseChannel};
 use semver::Version as SemanticVersion;
 use std::collections::BTreeMap;
+use std::fmt::Write as _;
 use std::time::Instant;
 use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
 use util::ResultExt;
+use util::redact::{is_valid_environment_name, redact_command};
 use util::command::Stdio;
 use util::shell::ShellKind;
 use util::{
@@ -52,7 +53,6 @@ pub struct DockerConnectionOptions {
 }
 
 pub(crate) struct DockerExecConnection {
-    proxy_process: Mutex<Option<u32>>,
     remote_dir_for_server: String,
     remote_binary_relpath: Option<Arc<RelPath>>,
     connection_options: DockerConnectionOptions,
@@ -68,7 +68,6 @@ impl DockerExecConnection {
         cx: &mut AsyncApp,
     ) -> Result<Self> {
         let mut this = Self {
-            proxy_process: Mutex::new(None),
             remote_dir_for_server: "/".to_string(),
             remote_binary_relpath: None,
             connection_options,
@@ -488,12 +487,19 @@ impl DockerExecConnection {
             command.arg(arg.as_ref());
         }
         let output = command.output().await?;
-        log::debug!("{:?}: {:?}", command, output);
-        anyhow::ensure!(
-            output.status.success(),
-            "failed to run command {command:?}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        log::debug!(
+            "{}: {:?}",
+            redact_arguments(self.docker_cli(), subcommand, args),
+            output.status
         );
+        if !output.status.success() {
+            anyhow::bail!(docker_command_error(
+                self.docker_cli(),
+                subcommand,
+                args,
+                &String::from_utf8_lossy(&output.stderr),
+            ));
+        }
         Ok(String::from_utf8_lossy(&output.stdout).to_string())
     }
 
@@ -512,15 +518,8 @@ impl DockerExecConnection {
         args.push("-u".to_string());
         args.push(self.connection_options.remote_user.clone());
 
-        for (k, v) in self.connection_options.remote_env.iter() {
-            args.push("-e".to_string());
-            args.push(format!("{k}={v}"));
-        }
-
-        for (k, v) in env.iter() {
-            args.push("-e".to_string());
-            args.push(format!("{k}={v}"));
-        }
+        push_environment(&mut args, self.connection_options.remote_env.iter());
+        push_environment(&mut args, env.iter());
 
         args.push(self.connection_options.container_id.clone());
         args.push(inner_program.to_string());
@@ -603,21 +602,6 @@ impl DockerExecConnection {
         }
         Ok(())
     }
-
-    fn kill_inner(&self) -> Result<()> {
-        if let Some(pid) = self.proxy_process.lock().take() {
-            if let Ok(_) = util::command::new_command("kill")
-                .arg(pid.to_string())
-                .spawn()
-            {
-                Ok(())
-            } else {
-                Err(anyhow::anyhow!("Failed to kill process"))
-            }
-        } else {
-            Ok(())
-        }
-    }
 }
 
 #[async_trait(?Send)]
@@ -635,13 +619,6 @@ impl RemoteConnection for DockerExecConnection {
         delegate: Arc<dyn RemoteClientDelegate>,
         cx: &mut AsyncApp,
     ) -> Task<Result<i32>> {
-        // We'll try connecting anew every time we open a devcontainer, so proactively try to kill any old connections.
-        if !self.has_been_killed() {
-            if let Err(e) = self.kill_inner() {
-                return Task::ready(Err(e));
-            };
-        }
-
         delegate.set_status(Some("Starting proxy"), cx);
 
         let Some(remote_binary_relpath) = self.remote_binary_relpath.clone() else {
@@ -694,9 +671,6 @@ impl RemoteConnection for DockerExecConnection {
             )));
         };
 
-        let mut proxy_process = self.proxy_process.lock();
-        *proxy_process = Some(child.id());
-
         cx.spawn(async move |cx| {
             super::handle_rpc_messages_over_child_process_stdio(
                 child,
@@ -735,11 +709,11 @@ impl RemoteConnection for DockerExecConnection {
     }
 
     async fn kill(&self) -> Result<()> {
-        self.kill_inner()
+        Ok(())
     }
 
     fn has_been_killed(&self) -> bool {
-        self.proxy_process.lock().is_none()
+        false
     }
 
     fn build_command(
@@ -838,5 +812,89 @@ impl RemoteConnection for DockerExecConnection {
 
     fn default_system_shell(&self) -> String {
         String::from("/bin/sh")
+    }
+}
+
+fn push_environment<'a>(
+    args: &mut Vec<String>,
+    environment: impl IntoIterator<Item = (&'a String, &'a String)>,
+) {
+    for (name, value) in environment {
+        if !is_valid_environment_name(name) {
+            log::warn!("Skipping environment variable with invalid name");
+            continue;
+        }
+        args.push("-e".to_string());
+        args.push(format!("{name}={value}"));
+    }
+}
+
+fn redact_arguments(docker_cli: &str, subcommand: &str, args: &[impl AsRef<str>]) -> String {
+    let mut redacted = format!("{docker_cli:?} {subcommand:?}");
+    let mut next_argument_is_environment = false;
+
+    for arg in args {
+        let arg = arg.as_ref();
+        let argument = if next_argument_is_environment {
+            next_argument_is_environment = false;
+            redact_environment(arg)
+        } else if arg == "-e" {
+            next_argument_is_environment = true;
+            arg.to_string()
+        } else {
+            redact_command(arg)
+        };
+        write!(redacted, " {argument:?}").ok();
+    }
+
+    redacted
+}
+
+fn docker_command_error(
+    docker_cli: &str,
+    subcommand: &str,
+    args: &[impl AsRef<str>],
+    stderr: &str,
+) -> String {
+    format!(
+        "failed to run command {}: {}",
+        redact_arguments(docker_cli, subcommand, args),
+        redact_command(stderr)
+    )
+}
+
+fn redact_environment(assignment: &str) -> String {
+    match assignment.split_once('=') {
+        Some((name, _)) => format!("{name}=<redacted>"),
+        None => assignment.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn push_environment_skips_invalid_names() {
+        let valid = "TOKEN".to_string();
+        let invalid = "BAD=NAME".to_string();
+        let empty = String::new();
+        let value = "secret".to_string();
+
+        let mut args = Vec::new();
+        push_environment(&mut args, [(&valid, &value)]);
+        push_environment(&mut args, [(&invalid, &value)]);
+        push_environment(&mut args, [(&empty, &value)]);
+
+        assert_eq!(args, ["-e".to_string(), "TOKEN=secret".to_string()]);
+    }
+
+    #[test]
+    fn redact_arguments_hides_forwarded_environment_values() {
+        let args = ["-e".to_string(), "TOKEN=secret".to_string()];
+        let rendered = redact_arguments("docker", "exec", &args);
+
+        assert!(rendered.contains("TOKEN=<redacted>"), "{rendered}");
+        assert!(!rendered.contains("secret"), "{rendered}");
     }
 }

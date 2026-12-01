@@ -220,7 +220,7 @@ impl UserStore {
                 let weak = Arc::downgrade(&client);
                 drop(client);
                 while let Some(status) = status.next().await {
-                    // if the client is dropped, the app is shutting down.
+                    // If the client is dropped, the app is shutting down.
                     let Some(client) = weak.upgrade() else {
                         return Ok(());
                     };
@@ -835,6 +835,10 @@ impl UserStore {
                 .set_authenticated_user_info(Some(response.user.metrics_id.clone()), staff);
         }
 
+        let previous_organization_id = self
+            .current_organization
+            .as_ref()
+            .map(|organization| organization.id.clone());
         self.organizations = response.organizations.into_iter().map(Arc::new).collect();
         let persisted_org_id = KeyValueStore::global(cx)
             .read_kvp(CURRENT_ORGANIZATION_ID_KEY)
@@ -884,6 +888,16 @@ impl UserStore {
         }));
         self.plan_info = Some(response.plan);
         cx.emit(Event::PrivateUserInfoUpdated);
+        // A reload replaces the selection when the user loses access to it, for example after
+        // being removed from that organization. Listeners such as the LLM token must follow it.
+        // The first load after sign-in is not a change, so it does not announce one.
+        if previous_organization_id.is_some_and(|previous_organization_id| {
+            self.current_organization
+                .as_ref()
+                .is_none_or(|organization| organization.id != previous_organization_id)
+        }) {
+            cx.emit(Event::OrganizationChanged);
+        }
     }
 
     fn handle_message_to_client(this: WeakEntity<Self>, message: &MessageToClient, cx: &App) {
@@ -1069,4 +1083,9 @@ impl EditPredictionUsage {
             headers,
         )?))
     }
+}
+
+#[cfg(test)]
+mod tests {
+
 }

@@ -50,6 +50,19 @@ pub struct Organization {
     pub id: OrganizationId,
     pub name: Arc<str>,
     pub is_personal: bool,
+    #[serde(default)]
+    pub ui_permissions: OrganizationUiPermissions,
+}
+
+#[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct OrganizationUiPermissions {
+    #[serde(default)]
+    pub can_install_github_app: bool,
+    /// Whether the user is an owner or admin, who may update the organization.
+    ///
+    /// This is also true for the owner of a personal organization.
+    #[serde(default)]
+    pub can_manage_organization: bool,
 }
 
 #[derive(Debug, PartialEq, Serialize, Deserialize)]

@@ -69,7 +69,7 @@ pub struct SpawnInTerminal {
     pub hide: HideStrategy,
     /// Which shell to use when spawning the task.
     pub shell: Shell,
-    /// Whether to show the task summary line in the task output (sucess/failure).
+    /// Whether to show the task summary line in the task output (success/failure).
     pub show_summary: bool,
     /// Whether to show the command line in the task output.
     pub show_command: bool,
@@ -282,6 +282,10 @@ impl TaskVariables {
     /// Get the value associated with given variable name, if there is one.
     pub fn get(&self, key: &VariableName) -> Option<&str> {
         self.0.get(key).map(|s| s.as_str())
+    }
+    /// Removes the variable from the container, returning its value if it was present.
+    pub fn remove(&mut self, key: &VariableName) -> Option<String> {
+        self.0.remove(key)
     }
     /// Clear out variables obtained from tree-sitter queries, which are prefixed with '_' character
     pub fn sweep(&mut self) {

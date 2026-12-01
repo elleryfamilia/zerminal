@@ -424,8 +424,12 @@ impl Search {
                         worktree.as_local().map(|local| local.scan_complete())
                     });
                     if let Some(scan_complete) = scan_complete {
-                        _ = results_tx.send(SearchResult::WaitingForScan).await;
-                        scan_complete.await;
+                        let mut scan_complete = pin!(scan_complete);
+                        if scan_complete.as_mut().now_or_never().is_none() {
+                            _ = results_tx.send(SearchResult::WaitingForScan).await;
+                            scan_complete.await;
+                            _ = results_tx.send(SearchResult::Searching).await;
+                        }
                     }
 
                     let (mut snapshot, worktree_settings) = worktree
@@ -461,6 +465,7 @@ impl Search {
                     }
                     let tx = tx.clone();
                     let results = results.clone();
+                    let snapshot = Arc::new(snapshot);
 
                     cx.background_executor()
                         .spawn(async move {
@@ -838,7 +843,7 @@ impl RequestHandler<'_> {
 
 struct InputPath {
     entry: Entry,
-    snapshot: Snapshot,
+    snapshot: Arc<Snapshot>,
     should_scan_tx: oneshot::Sender<ProjectPath>,
 }
 

@@ -243,6 +243,10 @@ impl SanitizedPath {
 
         #[cfg(target_os = "windows")]
         {
+            let path = match path.to_str().and_then(|s| s.strip_prefix(r"\\?\UNC\")) {
+                Some(rest) => PathBuf::from(format!(r"\\{rest}")).into(),
+                None => path,
+            };
             let simplified = dunce::simplified(path.as_ref());
             if simplified == path.as_ref() {
                 // safe because `Path` and `SanitizedPath` have the same repr and Drop impl
@@ -1566,6 +1570,16 @@ mod tests {
     use super::*;
     use util_macros::perf;
 
+    #[test]
+    fn test_parse_str_treats_paren_suffix_as_position() {
+        // This documents the behavior that causes the folder-drop bug: a name ending in
+        // `(N)` is parsed as `name ` + row N. The fix lives in `derive_paths_with_position`,
+        // which restores the original path when it exists on disk (file or directory).
+        let parsed = PathWithPosition::parse_str("/root/Test (3)");
+        assert_eq!(parsed.path, PathBuf::from("/root/Test "));
+        assert_eq!(parsed.row, Some(3));
+    }
+
     fn rel_path_entry(path: &'static str, is_file: bool) -> (&'static RelPath, bool) {
         (RelPath::unix(path).unwrap(), is_file)
     }
@@ -2725,6 +2739,14 @@ mod tests {
             sanitized_path.to_string(),
             "C:\\Users\\someone\\test_file.rs"
         );
+    }
+
+    #[perf]
+    #[cfg(target_os = "windows")]
+    fn test_sanitized_path_verbatim_unc() {
+        let path: Arc<Path> = PathBuf::from("\\\\?\\UNC\\server\\share\\file.txt").into();
+        let sanitized_path = SanitizedPath::from_arc(path);
+        assert_eq!(sanitized_path.to_string(), "\\\\server\\share\\file.txt");
     }
 
     #[perf]

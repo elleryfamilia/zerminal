@@ -369,7 +369,7 @@ impl LspAdapter for RustLspAdapter {
                 };
 
                 static FULL_SIGNATURE_REGEX: LazyLock<Regex> =
-                    LazyLock::new(|| Regex::new(r"fn (.?+)\(").expect("Failed to create REGEX"));
+                    LazyLock::new(|| Regex::new(r"fn (.+?)\(").expect("Failed to create REGEX"));
                 if let Some((function_signature, match_)) = function_signature
                     .filter(|it| it.contains(&label))
                     .and_then(|it| Some((it, FULL_SIGNATURE_REGEX.find(it)?)))
@@ -378,7 +378,7 @@ impl LspAdapter for RustLspAdapter {
                     let runs = language.highlight_text(&source, 0..function_signature.len());
                     mk_label(
                         function_signature.to_owned(),
-                        &|| match_.range().start - 3..match_.range().end - 1,
+                        &|| match_.range().start + 3..match_.range().end - 1,
                         runs,
                     )
                 } else if let Some((prefix, suffix)) = fn_prefixed {
@@ -864,7 +864,7 @@ impl ContextProvider for RustContextProvider {
             }
             if let Some(path) = local_abs_path.as_ref()
                 && let Some((target, manifest_path)) =
-                    target_info_from_abs_path(path, project_env.as_ref()).await
+                    target_info_from_abs_path(path, project_env.as_ref()).await?
             {
                 if let Some(target) = target {
                     variables.extend(TaskVariables::from_iter([
@@ -1130,24 +1130,46 @@ struct TargetInfo {
 async fn target_info_from_abs_path(
     abs_path: &Path,
     project_env: Option<&HashMap<String, String>>,
-) -> Option<(Option<TargetInfo>, Arc<Path>)> {
+) -> Result<Option<(Option<TargetInfo>, Arc<Path>)>> {
+    let directory = abs_path
+        .parent()
+        .ok_or_else(|| anyhow::anyhow!("failed to get parent directory"))?;
+    if !has_cargo_manifest(directory).await? {
+        return Ok(None);
+    }
+
     let mut command = util::command::new_command("cargo");
     if let Some(envs) = project_env {
         command.envs(envs);
     }
     let output = command
-        .current_dir(abs_path.parent()?)
+        .current_dir(directory)
         .arg("metadata")
         .arg("--no-deps")
         .arg("--format-version")
         .arg("1")
         .output()
-        .await
-        .log_err()?
-        .stdout;
+        .await?;
 
-    let metadata: CargoMetadata = serde_json::from_slice(&output).log_err()?;
-    target_info_from_metadata(metadata, abs_path)
+    if !output.status.success() {
+        let stderr_msg = String::from_utf8_lossy(&output.stderr);
+        anyhow::bail!("Cargo metadata failed\n {stderr_msg}");
+    }
+
+    let metadata: CargoMetadata = serde_json::from_slice(&output.stdout)?;
+    Ok(target_info_from_metadata(metadata, abs_path))
+}
+
+async fn has_cargo_manifest(directory: &Path) -> Result<bool> {
+    let resolved_directory = fs::canonicalize(directory).await?;
+    for ancestor in resolved_directory.ancestors() {
+        match fs::metadata(ancestor.join("Cargo.toml")).await {
+            Ok(_) => return Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(false)
 }
 
 fn target_info_from_metadata(
@@ -1333,7 +1355,7 @@ mod tests {
     use lsp::CompletionItemLabelDetails;
     use settings::SettingsStore;
     use theme::SyntaxTheme;
-    use util::path;
+    use util::{path, paths::SanitizedPath};
 
     #[gpui::test]
     async fn test_process_rust_diagnostics() {
@@ -1585,6 +1607,36 @@ mod tests {
                     (21..24, HighlightId::new(1)),
                     (34..41, HighlightId::new(0)),
                     (46..47, HighlightId::new(0))
+                ],
+            ))
+        );
+
+        assert_eq!(
+            adapter
+                .label_for_completion(
+                    &lsp::CompletionItem {
+                        kind: Some(lsp::CompletionItemKind::METHOD),
+                        label: "sync_all(…)".to_string(),
+                        filter_text: Some("sync_allfsync".to_string()),
+                        label_details: Some(CompletionItemLabelDetails {
+                            detail: None,
+                            description: Some(
+                                "pub fn sync_all(&self) -> io::Result<()>".to_string()
+                            ),
+                        }),
+                        ..Default::default()
+                    },
+                    &language
+                )
+                .await,
+            Some(CodeLabel::new(
+                "pub fn sync_all(&self) -> io::Result<()>".to_string(),
+                7..15,
+                vec![
+                    (0..3, HighlightId::new(1)),
+                    (4..6, HighlightId::new(1)),
+                    (7..15, HighlightId::new(2)),
+                    (30..36, HighlightId::new(0))
                 ],
             ))
         );
@@ -2056,6 +2108,82 @@ mod tests {
 
             assert_eq!(target_info_from_metadata(metadata, absolute_path), expected);
         }
+    }
+
+    #[test]
+    fn target_info_from_abs_path_without_manifest() -> Result<()> {
+        let temporary_directory = tempfile::tempdir()?;
+        let project_root = temporary_directory.path().canonicalize()?;
+        let project_root = SanitizedPath::new(&project_root);
+
+        for relative_path in ["main.rs", "nested/src/main.rs"] {
+            let source_path = project_root.join(relative_path);
+            std::fs::create_dir_all(source_path.parent().context("source has no parent")?)?;
+            std::fs::write(&source_path, "fn main() {}")?;
+
+            assert_eq!(
+                smol::block_on(target_info_from_abs_path(&source_path, None))?,
+                None
+            );
+        }
+
+        Ok(())
+    }
+
+    #[test]
+    fn target_info_from_abs_path_with_ancestor_manifest() -> Result<()> {
+        let temporary_directory = tempfile::tempdir()?;
+        let project_root = temporary_directory.path().canonicalize()?;
+        let project_root = SanitizedPath::new(&project_root);
+        let source_directory = project_root.join("src/nested");
+        let source_path = source_directory.join("main.rs");
+        std::fs::create_dir_all(&source_directory)?;
+        std::fs::write(&source_path, "fn main() {}")?;
+        std::fs::write(
+            project_root.join("Cargo.toml"),
+            r#"
+[package]
+name = "task-context-package"
+version = "0.1.0"
+edition = "2021"
+
+[[bin]]
+name = "task-context-bin"
+path = "src/nested/main.rs"
+
+[workspace]
+"#,
+        )?;
+
+        assert_eq!(
+            smol::block_on(target_info_from_abs_path(&source_path, None))?,
+            Some((
+                Some(TargetInfo {
+                    package_name: "task-context-package".into(),
+                    target_name: "task-context-bin".into(),
+                    target_kind: TargetKind::Bin,
+                    required_features: Vec::new(),
+                }),
+                Arc::from(project_root.as_path()),
+            ))
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn target_info_from_abs_path_failed() {
+        let project_root = tempfile::tempdir().unwrap();
+        let cargo_toml_path = project_root.path().join("Cargo.toml");
+        let src_dir = project_root.path().join("src");
+        let main_rs_path = src_dir.join("main.rs");
+
+        std::fs::create_dir_all(&src_dir).unwrap();
+        std::fs::write(&cargo_toml_path, "invalid_toml = {[[{").unwrap();
+        std::fs::write(&main_rs_path, "// rust").unwrap();
+
+        let e = smol::block_on(target_info_from_abs_path(&main_rs_path, None)).unwrap_err();
+        assert!(e.to_string().contains("Cargo metadata failed"));
     }
 
     #[test]
