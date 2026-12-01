@@ -312,7 +312,7 @@ pub struct ExtensionsPage {
     workspace: WeakEntity<Workspace>,
     list: UniformListScrollHandle,
     is_fetching_extensions: bool,
-    fetch_failed: bool,
+    fetch_error: Option<String>,
     filter: ExtensionFilter,
     remote_extension_entries: Vec<ExtensionMetadata>,
     dev_extension_entries: Vec<Arc<ExtensionManifest>>,
@@ -375,7 +375,7 @@ impl ExtensionsPage {
                 workspace: workspace.weak_handle(),
                 list: scroll_handle,
                 is_fetching_extensions: false,
-                fetch_failed: false,
+                fetch_error: None,
                 filter: ExtensionFilter::All,
                 dev_extension_entries: Vec::new(),
                 filtered_remote_extension_indices: Vec::new(),
@@ -521,7 +521,7 @@ impl ExtensionsPage {
         cx: &mut Context<Self>,
     ) {
         self.is_fetching_extensions = true;
-        self.fetch_failed = false;
+        self.fetch_error = None;
         cx.notify();
 
         let extension_store = ExtensionStore::global(cx);
@@ -585,7 +585,7 @@ impl ExtensionsPage {
 
                 match fetch_result {
                     Ok(extensions) => {
-                        this.fetch_failed = false;
+                        this.fetch_error = None;
                         this.remote_extension_entries = extensions;
                         this.filter_extension_entries(cx);
                         if let Some(callback) = on_complete {
@@ -594,7 +594,7 @@ impl ExtensionsPage {
                         Ok(())
                     }
                     Err(err) => {
-                        this.fetch_failed = true;
+                        this.fetch_error = Some(format!("{err:#}"));
                         this.filter_extension_entries(cx);
                         Err(err)
                     }
@@ -1350,7 +1350,7 @@ impl ExtensionsPage {
 
         let message = if self.is_fetching_extensions {
             "Loading extensions…"
-        } else if self.fetch_failed {
+        } else if self.fetch_error.is_some() {
             "Failed to load extensions. Please check your connection and try again."
         } else {
             match self.filter {
@@ -1378,17 +1378,28 @@ impl ExtensionsPage {
             }
         };
 
-        h_flex()
+        v_flex()
             .py_4()
-            .gap_1p5()
-            .when(self.fetch_failed, |this| {
+            .gap_1()
+            .child(
+                h_flex()
+                    .gap_1p5()
+                    .when(self.fetch_error.is_some(), |this| {
+                        this.child(
+                            Icon::new(IconName::Warning)
+                                .size(IconSize::Small)
+                                .color(Color::Warning),
+                        )
+                    })
+                    .child(Label::new(message)),
+            )
+            .when_some(self.fetch_error.as_ref(), |this, error| {
                 this.child(
-                    Icon::new(IconName::Warning)
-                        .size(IconSize::Small)
-                        .color(Color::Warning),
+                    Label::new(error.clone())
+                        .color(Color::Muted)
+                        .size(LabelSize::Small),
                 )
             })
-            .child(Label::new(message))
     }
 
     fn update_settings(
